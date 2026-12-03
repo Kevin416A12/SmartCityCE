@@ -71,3 +71,104 @@ FROM public.fn_sensores_por_ubicacion(
         LIMIT 1
     )
 );
+
+-- =====================================================
+-- Funcion: fn_resumen_consumo_edificio
+--
+-- Parametros:
+--   p_id_edificio: identificador del edificio.
+--   p_fecha_inicio: inicio del periodo.
+--   p_fecha_fin: final del periodo (exclusivo).
+--
+-- Devuelve estadisticas de consumo por sensor y unidad.
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION public.fn_resumen_consumo_edificio(
+    p_id_edificio VARCHAR(100),
+    p_fecha_inicio TIMESTAMP,
+    p_fecha_fin TIMESTAMP
+)
+RETURNS TABLE (
+    id_sensor INTEGER,
+    nombre_sensor VARCHAR(150),
+    unidad VARCHAR(20),
+    cantidad_lecturas BIGINT,
+    consumo_total NUMERIC,
+    promedio NUMERIC,
+    valor_minimo NUMERIC,
+    valor_maximo NUMERIC
+)
+LANGUAGE plpgsql
+STABLE
+AS $func$
+BEGIN
+
+    IF p_id_edificio IS NULL OR BTRIM(p_id_edificio) = '' THEN
+        RAISE EXCEPTION 'El identificador del edificio es obligatorio';
+    END IF;
+
+    IF p_fecha_inicio IS NULL OR p_fecha_fin IS NULL THEN
+        RAISE EXCEPTION 'Las fechas del periodo son obligatorias';
+    END IF;
+
+    IF p_fecha_inicio >= p_fecha_fin THEN
+        RAISE EXCEPTION 'La fecha inicial debe ser anterior a la final';
+    END IF;
+
+    RETURN QUERY
+
+    SELECT
+        s.id_sensor,
+        s.nombre,
+        l.unidad,
+
+        COUNT(l.id_lectura),
+        SUM(l.valor),
+        ROUND(AVG(l.valor), 4),
+        MIN(l.valor),
+        MAX(l.valor)
+
+    FROM public.lectura_sql AS l
+
+    INNER JOIN public.sensor AS s
+        ON s.id_sensor = l.id_sensor
+
+    WHERE s.id_edificio = p_id_edificio
+      AND l.fecha_hora >= p_fecha_inicio
+      AND l.fecha_hora < p_fecha_fin
+
+    GROUP BY
+        s.id_sensor,
+        s.nombre,
+        l.unidad
+
+    ORDER BY
+        s.nombre,
+        l.unidad;
+
+END;
+$func$;
+
+COMMENT ON FUNCTION public.fn_resumen_consumo_edificio(
+    VARCHAR, TIMESTAMP, TIMESTAMP
+) IS
+'Calcula estadisticas de consumo electrico por sensor
+para un edificio y un intervalo temporal determinado';
+
+-- Ejemplo de uso.
+SELECT *
+FROM public.fn_resumen_consumo_edificio(
+    (
+        SELECT s.id_edificio
+        FROM public.sensor AS s
+        INNER JOIN public.lectura_sql AS l
+            ON l.id_sensor = s.id_sensor
+        WHERE s.id_edificio IS NOT NULL
+          AND l.fecha_hora >= TIMESTAMP '2016-01-01 00:00:00'
+          AND l.fecha_hora < TIMESTAMP '2016-01-08 00:00:00'
+        ORDER BY s.id_edificio
+        LIMIT 1
+    ),
+    TIMESTAMP '2016-01-01 00:00:00',
+    TIMESTAMP '2016-01-08 00:00:00'
+);
