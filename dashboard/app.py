@@ -16,6 +16,8 @@ from queries import (
 )
 from hdfs_data import hdfs_size, hdfs_files, hdfs_preview, spark_result, SPARK_RESULTS
 
+from spark_panel import render_spark_panel
+
 st.set_page_config(page_title='SmartCityCE | Analítica urbana', page_icon='🏙️', layout='wide')
 st.markdown('''<style>
 .block-container {padding-top:1.5rem; max-width:1460px;}
@@ -340,38 +342,7 @@ with hdfs_tab:
         st.caption(f'Detalle técnico: {exc}')
 
 with spark_tab:
-    st.subheader('Apache Spark · resultados analíticos verificados')
-    st.caption('Solo se muestran resultados que existan físicamente en HDFS.')
-    found = 0
-    for name, (_folder, x, y) in SPARK_RESULTS.items():
-        try:
-            df = get_spark(name)
-            if df is None:
-                st.info(f'Pendiente: {name}. No hay salida de Spark en HDFS.')
-                continue
-            if df.empty or not {x, y}.issubset(df.columns):
-                st.warning(f'{name}: salida vacía o formato distinto al esperado.')
-                continue
-            found += 1
-            st.markdown(f'**{name}**')
-            if name == 'Mediciones por sensor':
-                maximum = min(30, len(df))
-                n = st.slider('Cantidad de sensores en el ranking', 5, max(5, maximum),
-                              min(15, max(5, maximum)), key='spark_top') if maximum >= 5 else maximum
-                st.bar_chart(df.sort_values(y, ascending=False).head(n).set_index(x)[y])
-            else:
-                d = df.copy()
-                d[x] = pd.to_datetime(d[x], errors='coerce')
-                d = d.dropna(subset=[x]).sort_values(x)
-                if not d.empty:
-                    st.line_chart(d.set_index(x)[y])
-            with st.expander(f'Detalle de {name}'):
-                st.dataframe(df.head(1000), hide_index=True, use_container_width=True)
-        except Exception as exc:
-            st.warning(f'{name}: no se pudo recuperar desde HDFS: {exc}')
-    if found == 0:
-        st.warning('Spark aún no tiene resultados verificados. Esta pestaña no muestra datos simulados.')
-        st.code("spark-submit --master 'local[*]' Spark/scripts/generar_resultados.py", language='bash')
+    render_spark_panel()
 
 st.divider()
 st.caption('SmartCityCE · datos reales · interfaz de solo lectura · caché de hasta 120–300 s · '
