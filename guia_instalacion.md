@@ -10,7 +10,7 @@ Es necesario tener instalados:
 
 - Git
 - Python 3
-- PostgreSQL
+- PostgreSQLg
 - pip
 - Soporte para entornos virtuales de Python
 - Hadoop (ver guía en docs/Hadoop/instalacion.md)

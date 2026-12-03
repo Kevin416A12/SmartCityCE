@@ -9,5 +9,6 @@ __pycache__/
 .venv/
 # Variables de entorno
 .env
-
+.venv-spark
+# Archivos de PDF 
 *.pdf
