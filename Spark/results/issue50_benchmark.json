@@ -1,0 +1,137 @@
+{
+    "issue": 50,
+    "generated_at_utc": "2026-12-03T04:15:10.856400+00:00",
+    "environment": {
+        "spark_version": "3.5.10",
+        "master": "local[2]",
+        "cpu_count": 8,
+        "memory_total_gb": 3.69,
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "adaptive_execution": false,
+        "session_timezone": "America/Costa_Rica"
+    },
+    "configuration": {
+        "baseline_shuffle": 200,
+        "optimized_shuffle": 8,
+        "warmups": 2,
+        "runs": 7
+    },
+    "sources": {
+        "csv": "hdfs://localhost:9000/smartcityce/processed/electricity.csv",
+        "parquet": "hdfs://localhost:9000/smartcityce/curated/energia"
+    },
+    "validation": {
+        "equivalent": true,
+        "csv_groups": 2513,
+        "parquet_groups": 2513,
+        "different_keys": 0,
+        "mismatched_groups": 0,
+        "examples": []
+    },
+    "scenarios": {
+        "csv_shuffle_200": {
+            "source": "csv",
+            "shuffle_partitions": 200,
+            "cache": false,
+            "input_partitions": 2,
+            "output_groups": 2513,
+            "valid_rows": 1817156,
+            "warmup_seconds": [
+                14.527027086995076,
+                8.293561074999161
+            ],
+            "runs_seconds": [
+                8.724735066003632,
+                7.100920577009674,
+                7.715645782998763,
+                6.985737491995678,
+                6.757811146992026,
+                6.376047127996571,
+                6.627380869991612
+            ],
+            "median_seconds": 6.985737491995678,
+            "min_seconds": 6.376047127996571,
+            "max_seconds": 8.724735066003632
+        },
+        "parquet_shuffle_200": {
+            "source": "parquet",
+            "shuffle_partitions": 200,
+            "cache": false,
+            "input_partitions": 2,
+            "output_groups": 2513,
+            "valid_rows": 1817156,
+            "warmup_seconds": [
+                4.600903298996855,
+                2.222508481994737
+            ],
+            "runs_seconds": [
+                2.6554326140030753,
+                2.6605635689920746,
+                2.2208254790020874,
+                3.028536437996081,
+                2.27796187500644,
+                3.4286144070065347,
+                2.9333561409875983
+            ],
+            "median_seconds": 2.6605635689920746,
+            "min_seconds": 2.2208254790020874,
+            "max_seconds": 3.4286144070065347
+        },
+        "parquet_shuffle_8": {
+            "source": "parquet",
+            "shuffle_partitions": 8,
+            "cache": false,
+            "input_partitions": 2,
+            "output_groups": 2513,
+            "valid_rows": 1817156,
+            "warmup_seconds": [
+                1.3264191350026522,
+                1.030019291996723
+            ],
+            "runs_seconds": [
+                1.2278470140008722,
+                1.177089501012233,
+                1.2046662669890793,
+                1.1510942760069156,
+                1.2857438119972358,
+                1.1053101089928532,
+                1.1379161569930147
+            ],
+            "median_seconds": 1.177089501012233,
+            "min_seconds": 1.1053101089928532,
+            "max_seconds": 1.2857438119972358
+        },
+        "parquet_shuffle_8_cached": {
+            "source": "parquet",
+            "shuffle_partitions": 8,
+            "cache": true,
+            "cache_storage_level": "MEMORY_AND_DISK",
+            "cache_materialization_seconds": 2.8918035719980253,
+            "input_partitions": 2,
+            "output_groups": 2513,
+            "valid_rows": 1817156,
+            "warmup_seconds": [
+                1.2329640640091384,
+                1.21031871100422
+            ],
+            "runs_seconds": [
+                1.204250858994783,
+                1.0307610660092905,
+                0.8471327419974841,
+                0.745581705996301,
+                0.7446001409989549,
+                0.8285499229968991,
+                0.7152782719931565
+            ],
+            "median_seconds": 0.8285499229968991,
+            "min_seconds": 0.7152782719931565,
+            "max_seconds": 1.204250858994783
+        }
+    },
+    "comparison": {
+        "parquet_vs_csv_improvement_pct": 61.91,
+        "shuffle_optimized_improvement_pct": 55.76,
+        "cache_query_improvement_pct": 29.61,
+        "cache_break_even_queries": 9
+    }
+}
