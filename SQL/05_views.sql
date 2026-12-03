@@ -72,3 +72,56 @@ SELECT
 FROM public.vw_sensor_resumen
 ORDER BY cantidad_lecturas DESC, nombre_sensor
 LIMIT 50;
+
+-- =====================================================
+-- Vista: resumen diario de consumo por edificio.
+--
+-- Agrupa las lecturas electricas por edificio,
+-- fecha y unidad de medida.
+--
+-- Permite consultar estadisticas diarias de consumo,
+-- cantidad de lecturas y sensores participantes.
+-- =====================================================
+
+CREATE OR REPLACE VIEW public.vw_consumo_diario_edificio AS
+SELECT
+    e.id_edificio,
+    e.uso_principal,
+    l.fecha_hora::date AS fecha,
+    l.unidad,
+
+    COUNT(l.id_lectura) AS cantidad_lecturas,
+    COUNT(DISTINCT s.id_sensor) AS cantidad_sensores,
+
+    ROUND(SUM(l.valor), 4) AS consumo_total,
+    ROUND(AVG(l.valor), 4) AS consumo_promedio,
+
+    MIN(l.valor) AS valor_minimo,
+    MAX(l.valor) AS valor_maximo
+
+FROM public.lectura_sql AS l
+
+INNER JOIN public.sensor AS s
+    ON s.id_sensor = l.id_sensor
+
+INNER JOIN public.edificio AS e
+    ON e.id_edificio = s.id_edificio
+
+GROUP BY
+    e.id_edificio,
+    e.uso_principal,
+    l.fecha_hora::date,
+    l.unidad;
+
+COMMENT ON VIEW public.vw_consumo_diario_edificio IS
+'Resumen diario de mediciones electricas por edificio,
+incluyendo cantidad de lecturas, sensores y estadisticas
+de consumo por unidad de medida';
+
+-- Ejemplo de uso.
+SELECT *
+FROM public.vw_consumo_diario_edificio
+WHERE fecha >= DATE '2016-01-01'
+  AND fecha < DATE '2016-01-08'
+ORDER BY fecha DESC, consumo_total DESC
+LIMIT 50;
