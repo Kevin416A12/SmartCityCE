@@ -16,7 +16,16 @@ import zipfile
 ZENODO_API = 'https://zenodo.org/api/records/3887306'
 GITHUB_ZIP = 'https://github.com/buds-lab/building-data-genome-project-2/archive/refs/heads/master.zip'
 OPEN_METEO_API = 'https://archive-api.open-meteo.com/v1/archive'
-VARIABLES = ['temperature_2m', 'relative_humidity_2m', 'precipitation', 'cloud_cover', 'wind_speed_10m']
+VARIABLES = [
+    'temperature_2m',
+    'relative_humidity_2m',
+    'precipitation',
+    'cloud_cover',
+    'cloud_cover_high',
+    'cloud_cover_mid',
+    'cloud_cover_low',
+    'wind_speed_10m'
+]
 
 
 def request(url, *, timeout=120):
@@ -133,13 +142,31 @@ def open_meteo(root, force, latitude, longitude, timezone):
     for variable in VARIABLES:
         if len(hourly.get(variable, [])) != len(timestamps):
             raise RuntimeError(f'Respuesta incompleta de Open-Meteo para {variable}.')
-    dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix('.csv.part')
+
     with tmp.open('w', newline='', encoding='utf-8') as fh:
         writer = csv.writer(fh)
-        writer.writerow(['time', *VARIABLES])
+
+        units = obj.get('hourly_units', {})
+        headers = ['time']
+
+        for variable in VARIABLES:
+            unit = units.get(variable)
+            if not unit:
+                raise RuntimeError(
+                    f'Open-Meteo no devolvió unidad para {variable}.'
+                )
+            headers.append(f'{variable} ({unit})')
+
+        writer.writerow(headers)
+
         for idx, timestamp in enumerate(timestamps):
-            writer.writerow([timestamp, *[hourly[v][idx] for v in VARIABLES]])
+            writer.writerow([
+                timestamp,
+                *[hourly[v][idx] for v in VARIABLES]
+            ])
+
     tmp.replace(dest)
     info = dest.with_suffix('.json')
     info.write_text(json.dumps({
