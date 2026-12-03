@@ -33,7 +33,56 @@ Todos los archivos se generan en `data/processed/hadoop/` (directorio ignorado p
 | `electricity.csv` | `timestamp,building_id,value` |
 | `weather.csv` | `timestamp,temperature_c,humidity_pct,precipitation_mm,cloud_cover_high_pct,cloud_cover_mid_pct,cloud_cover_low_pct,cloud_cover_pct,wind_speed_kmh` |
 
-La organización prevista en HDFS para la Issue #42 es `/smartcityce/raw/` para fuentes originales, si se decide conservarlas allí, y `/smartcityce/processed/{buildings,electricity,weather}/` para los archivos resultantes. Es una **convención propuesta**, todavía no una carga realizada.
+
+## Carga de datasets en HDFS
+
+La carga de los archivos locales a HDFS se realiza mediante el script:
+
+`Hadoop/scripts/load_hdfs.sh`
+
+El script utiliza `/smartcityce` como directorio raíz en HDFS y carga seis archivos: tres originales y tres procesados.
+
+Las rutas de destino son:
+
+| Archivo local | Destino en HDFS |
+|---|---|
+| `data/raw/bdg2/metadata/metadata.csv` | `/smartcityce/raw/bdg2/metadata.csv` |
+| `data/raw/bdg2/meters/cleaned/electricity_cleaned.csv` | `/smartcityce/raw/bdg2/electricity_cleaned.csv` |
+| `data/raw/open_meteo/orlando_weather_2016_2017.csv` | `/smartcityce/raw/open_meteo/orlando_weather_2016_2017.csv` |
+| `data/processed/hadoop/buildings.csv` | `/smartcityce/processed/buildings.csv` |
+| `data/processed/hadoop/electricity.csv` | `/smartcityce/processed/electricity.csv` |
+| `data/processed/hadoop/weather.csv` | `/smartcityce/processed/weather.csv` |
+
+### Procedimiento de carga
+
+Desde la raíz del repositorio y con Hadoop instalado en WSL:
+
+1. Iniciar Hadoop y comprobar que HDFS esté disponible.
+2. Ejecutar el proceso de preparación de datasets.
+3. Ejecutar el script de carga a HDFS.
+
+```bash
+python3 Hadoop/scripts/prepare_datasets.py
+
+bash Hadoop/scripts/load_hdfs.sh
+```
+
+El script crea los directorios necesarios en HDFS y utiliza `hdfs dfs -put -f` para cargar los archivos. También compara los tamaños de los archivos locales y remotos para verificar la transferencia.
+
+Para consultar los archivos cargados:
+
+```bash
+hdfs dfs -ls -R /smartcityce
+```
+
+Para consultar los tamaños de los archivos procesados:
+
+```bash
+hdfs dfs -du -h /smartcityce/processed
+```
+
+La carga requiere que los seis archivos locales existan y que HDFS esté disponible. Si falta algún archivo o no se puede acceder a HDFS, el script informa el error y detiene el proceso.
+
 
 ## Ejecución
 

@@ -28,9 +28,9 @@ Antes de instalar Spark, se requiere:
 - HDFS configurado e inicializado.
 - SSH local configurado para permitir el inicio de los servicios de Hadoop.
 
-Para verificar Java:
+Para verificar que Java está instalado correctamente, ejecuta:
 
-
+```bash
 java -version
 javac -version
 ```
@@ -61,7 +61,7 @@ mv spark-3.5.10-bin-hadoop3 spark
 La instalación quedó ubicada en:
 
 ```text
-/home/ajasl/spark
+$HOME/spark
 ```
 
 ## 5. Configuración de variables de entorno
@@ -238,3 +238,47 @@ Durante la configuración se realizaron las siguientes verificaciones:
 La configuración fue probada en un entorno local de Ubuntu 24.04 sobre WSL2.
 
 Hadoop y Spark se ejecutan en modo local para las pruebas de desarrollo e integración. Por lo tanto, esta configuración permite validar el funcionamiento de las herramientas, pero no representa un clúster distribuido entre varias computadoras.
+
+## 13. Ejecución de los trabajos Spark del proyecto
+
+Una vez iniciado Hadoop y cargados los datasets en HDFS, se pueden ejecutar los trabajos de procesamiento de SmartCityCE desde la raíz del repositorio.
+
+Los trabajos deben ejecutarse en el siguiente orden:
+
+### 13.1. ETL de energía
+
+Procesa los datos de electricidad y genera el conjunto depurado:
+
+```bash
+spark-submit Spark/jobs/etl_energia.py
+
+
+Resultado en HDFS:
+
+/smartcityce/curated/energia
+13.2. ETL de clima
+Procesa los datos meteorológicos y genera el conjunto depurado:
+spark-submit Spark/jobs/etl_clima.py
+
+
+Resultado en HDFS:
+
+/smartcityce/curated/clima
+13.3. Integración de energía y clima
+Integra los conjuntos depurados de energía y clima mediante sus marcas temporales:
+spark-submit Spark/jobs/integracion_energia_clima.py
+
+
+Resultado en HDFS:
+
+/smartcityce/curated/energia_clima
+13.4. Consultas analíticas
+Utiliza los datos integrados para generar los resultados de las consultas analíticas:
+PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" spark-submit Spark/jobs/consultas_analiticas.py
+
+
+Los resultados se almacenan en:
+
+/smartcityce/analytics/
+
+Cada trabajo debe finalizar correctamente antes de ejecutar el siguiente, ya que los procesos posteriores utilizan los datos generados en las etapas anteriores.

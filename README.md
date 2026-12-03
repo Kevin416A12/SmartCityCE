@@ -74,6 +74,12 @@ Para configurar el entorno de desarrollo, instalar PostgreSQL, descargar los dat
 
 **[Guía de instalación y configuración de SmartCityCE](guia_instalacion.md)**
 
+**[Documentación de Hadoop](docs/Hadoop/)**
+
+**[Documentación de Spark](docs/Spark/)**
+
+**[Flujo completo de Hadoop y Spark](docs/flujo_hadoop_spark.md).**
+
 ## Datos del proyecto
 
 La implementación de PostgreSQL utiliza información histórica correspondiente al período **2016–2017**.
