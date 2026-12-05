@@ -89,7 +89,7 @@ def render_spark_panel():
     present = sum(df is not None and not df.empty for df in results.values())
     if not present:
         st.warning('Aún no hay resultados de análisis de Spark en HDFS.')
-        st.code("spark-submit --master 'local[2]' Spark/scripts/generar_resultados.py", language='bash')
+        st.code("bash scripts/preparar_spark_dashboard.sh", language='bash')
         st.info('Primero debe existir /smartcityce/curated/energia_clima. No se muestran valores simulados.')
         return
     st.progress(present / len(OUTPUTS), text=f'Análisis disponibles: {present}/{len(OUTPUTS)}')

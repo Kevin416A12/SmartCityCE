@@ -1,98 +1,89 @@
-# SmartCityCE · Integración final de Spark con Streamlit
+# SmartCityCE — Integración de Apache Spark en Streamlit
 
-## Qué añade
+## Estado de la implementación
 
-La pestaña Spark pasa a consumir **resultados calculados realmente por Spark** en HDFS, sin importar los 1,8 millones de registros a la memoria del dashboard.
+`dashboard/app.py` ya incorpora la pestaña **📈 Spark** y llama a `dashboard/spark_panel.py`. La pantalla consume **diez resúmenes CSV pequeños calculados con Spark y guardados en HDFS**; no intenta cargar 1,8 millones de filas en pandas y no ejecuta Spark al cambiar filtros.
 
-Se preservan las pestañas existentes: Resumen, PostgreSQL (electricidad y temperatura), MongoDB y HDFS. El instalador modifica **solo el bloque `with spark_tab:`** de `dashboard/app.py` y crea una copia `dashboard/app.py.bak_spark`.
+El generador `Spark/scripts/generar_resultados.py` utiliza como fuente única el Parquet curado por los ETL existentes: `hdfs://localhost:9000/smartcityce/curated/energia_clima`. No vuelve a ejecutar los ETL, ni modifica los seis resultados Parquet existentes de la Issue #49 en `/smartcityce/analytics/{consumo_por_edificio,...}`.
 
-Los ETL de los compañeros (`Spark/jobs/*.py`) no se modifican. Se utiliza como fuente únicamente `hdfs://localhost:9000/smartcityce/curated/energia_clima`.
+## 1. Requisitos
 
-## Instalación
+- Hadoop HDFS encendido y accesible (`hdfs dfs -ls /smartcityce/curated/energia_clima`).
+- Spark y Java disponibles; en el entorno del proyecto se usa `spark-submit` y Java 11.
+- El proyecto se ejecuta desde la raíz del repositorio.
+- Streamlit instalado con `bash scripts/install_dashboard.sh`.
 
-Descomprimir las carpetas `dashboard/`, `Spark/`, `scripts/` y `docs/` en la raíz del repositorio, **sin borrar otros archivos**.
-
-```bash
-bash scripts/integrar_dashboard_spark.sh
-```
-
-Revisar el `git diff` de `dashboard/app.py` si se desea comprobar el parche. La copia de seguridad se llama `dashboard/app.py.bak_spark` (no la subas a Git).
-
-## Requisitos de ejecución
-
-Debe existir el Parquet integrado en HDFS, Spark debe estar instalado y `spark-submit` disponible. El dashboard no ejecuta Spark automáticamente: los cálculos son deliberados, para evitar un procesamiento costoso cada vez que se abre el navegador.
-
-Verifica el dataset:
-
-```bash
-hdfs dfs -ls /smartcityce/curated/energia_clima
-```
-
-Si falta, hay que ejecutar primero la preparación/integración Spark de tus compañeros en el orden adecuado, según `docs/Spark/`.
-
-Primera ejecución de análisis:
+## 2. Generar los resultados para el dashboard
 
 ```bash
 bash scripts/preparar_spark_dashboard.sh
 ```
 
-Si necesitas regenerar los resultados **existentes** tras cambiar los datos o el código:
+El script comprueba el Parquet y ejecuta Spark en `local[2]`. Si se generaron salidas anteriormente, **se detiene sin reemplazarlas**. Para regenerarlas conscientemente:
 
 ```bash
 bash scripts/preparar_spark_dashboard.sh --overwrite
 ```
 
-`--overwrite` reemplaza exclusivamente las carpetas de salida bajo `/smartcityce/analytics/spark/` definidas en `generar_resultados.py`; no cambia `/smartcityce/curated` ni las bases de datos. **No borres el volumen Docker ni formatees HDFS.**
+`--overwrite` solo reemplaza las diez carpetas de resultados del dashboard bajo `/smartcityce/analytics/spark/`. No borra datos originales, Parquet curados, resultados de la Issue #49, PostgreSQL ni MongoDB.
 
-Iniciar la interfaz normalmente:
+El cálculo usa `America/Costa_Rica` como zona horaria de sesión, coherente con los ETL y consultas Spark del proyecto.
+
+## 3. Resultados y visualizaciones
+
+| Carpeta HDFS (bajo `/smartcityce/analytics/spark/`) | Contenido y uso |
+|---|---|
+| `resumen` | Registros, edificios, sitios y fechas del dataset integrado |
+| `conteo_sensores` | Ranking de edificios por número de mediciones |
+| `mediciones_diarias` | Evolución y filtro por años |
+| `temperatura_diaria` | Temperatura diaria de registros meteorológicos únicos por hora |
+| `tendencia_mensual` | Valor eléctrico medio mensual y cantidad de lecturas |
+| `actividad_sitio` | Registros por `site_id` |
+| `categorias` | Registros por uso principal del edificio |
+| `comparacion_anual` | Comparación de cantidad de lecturas por año |
+| `correlacion_edificio` | Correlación de Pearson por edificio entre valor y temperatura |
+| `anomalias_edificio` | Número de registros con `abs(z-score) > 3` por edificio |
+
+Cada carpeta contiene un CSV de resultados agregados (`part-*.csv`) y `_SUCCESS`. La página tiene un límite de lectura de 2 MiB por tabla. Los valores originales de consumo (`value`) se conservan sin atribuirles automáticamente la unidad kWh.
+
+El clima corresponde a la referencia histórica de Open-Meteo; se deduplican timestamps meteorológicos al calcular promedios diarios para evitar contar una observación por cada edificio. La correlación es descriptiva y no demuestra causalidad.
+
+## 4. Pruebas
+
+Validar sintaxis:
+
+```bash
+python3 -m py_compile dashboard/app.py dashboard/spark_panel.py Spark/scripts/generar_resultados.py tests/test_dashboard_spark.py
+bash -n scripts/preparar_spark_dashboard.sh
+```
+
+Ejecutar las pruebas unitarias de las agregaciones (cinco pruebas con un dataset sintético pequeño):
+
+```bash
+PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" spark-submit tests/test_dashboard_spark.py
+```
+
+Comprobar la salida real después del procesamiento:
+
+```bash
+hdfs dfs -ls /smartcityce/analytics/spark/
+hdfs dfs -cat /smartcityce/analytics/spark/resumen/part-*.csv
+```
+
+## 5. Abrir la interfaz
 
 ```bash
 bash scripts/start_all.sh
 ```
 
-Abrir `http://localhost:8501`, pestaña «Spark» y pulsar «Actualizar datos».
+Abrir `http://localhost:8501`, seleccionar **📈 Spark** y pulsar **🔄 Actualizar datos**. Si faltan resultados, el dashboard lo informa sin inventar cifras. El comando de inicio **no ejecuta Spark**, por lo que los resultados deben generarse antes y volver a generarse solo cuando cambien los datos.
 
-## Salidas en HDFS
+Para salir de Streamlit, usar `Ctrl+C` en la terminal. PostgreSQL, MongoDB y Hadoop permanecen encendidos.
 
-| Carpeta bajo `/smartcityce/analytics/spark/` | Uso en interfaz |
-|---|---|
-| `resumen` | Total de mediciones, edificios, sitios y fechas |
-| `conteo_sensores` | Ranking de edificios/medidores y conteos |
-| `mediciones_diarias` | Evolución temporal y filtro por año |
-| `temperatura_diaria` | Temperatura diaria sin multiplicar el clima por edificios |
-| `tendencia_mensual` | Tendencia mensual del valor eléctrico |
-| `actividad_sitio` | Distribución de registros por `site_id` |
-| `categorias` | Agrupación por uso del edificio |
-| `comparacion_anual` | Comparaciones entre años |
-| `correlacion_edificio` | Correlación de Pearson temperatura/valor por edificio |
-| `anomalias_edificio` | Conteos de valores con `|z-score| > 3` por edificio |
+## 6. Alcance y limitaciones
 
-Las salidas son tablas CSV **agregadas** y pequeñas, destinadas exclusivamente a visualización. Cada salida es un directorio HDFS con archivo(s) `part-*.csv` y encabezado; el dashboard verifica el tamaño total antes de leerlas (máximo 2 MiB por tabla).
-
-## Pruebas de aceptación
-
-1. `python3 -m py_compile dashboard/app.py dashboard/spark_panel.py Spark/scripts/generar_resultados.py` sin errores.
-2. `hdfs dfs -ls /smartcityce/analytics/spark/` muestra las 10 carpetas tras la ejecución exitosa.
-3. En Streamlit las cinco pestañas originales siguen operativas.
-4. Spark muestra métricas, ranking, serie diaria, temperatura, categorías, sitios, comparación anual, correlaciones y anomalías.
-5. Cambiar los filtros visuales (año/ranking/mínimo de observaciones) actualiza los gráficos.
-6. No hay datos ficticios; si una salida no existe se indica explícitamente.
-
-## Alcance honesto de la rúbrica
-
-- **Sí:** KPIs de energía/ambiente/IoT disponibles, cuatro tecnologías conectadas en la plataforma, análisis Spark y gráficos, filtros y tablas, mapa previo en PostgreSQL.
-- **Pendiente fuera de esta interfaz:** verificar HDFS con al menos **dos DataNodes**; una fuente real de movilidad/eventos (no existe en el dataset actual); validación experimental y defensa.
-- La columna `value` conserva su unidad de origen sin afirmar que sea kWh.
-- El clima Open-Meteo representa una estación de referencia de Orlando, **no un sensor de temperatura instalado en cada edificio**.
-- La unión de fuentes se hizo por timestamps. Los ETL advierten que no se validó la correspondencia exacta de instantes durante cambios de horario; una correlación calculada no demuestra causalidad.
-- La pantalla **no ejecuta** `spark-submit` ni hace consultas Spark interactivas pesadas al filtrar: usa resultados previamente agregados y guardados en HDFS.
-
-## Reversión
-
-```bash
-cp dashboard/app.py.bak_spark dashboard/app.py
-```
-
-## Notas
-
-No se verificó esta versión contra las bases y el HDFS de tu computadora. Se comprobó sintaxis Python y shell; el cierre funcional requiere ejecutar los análisis en Ubuntu y comprobar la página Spark.
+- El dashboard visualiza resultados existentes y no ejecuta consultas distribuidas interactivas.
+- La prueba funcional completa requiere el HDFS real de cada integrante; las pruebas unitarias utilizan datos controlados.
+- El valor eléctrico de BDG2 no se interpreta automáticamente como kWh.
+- No hay atribución causal entre temperatura y consumo ni confirmación de fallos por las anomalías estadísticas.
+- El acceso de PostgreSQL desde Windows/WSL2 y los contenedores MongoDB existentes depende de la configuración local de cada equipo; no forma parte del generador Spark.

@@ -1,81 +1,151 @@
 #!/usr/bin/env python3
-"""Calcula tres análisis reproducibles con Spark SQL y escribe sus CSV en HDFS.
+"""Prepara las diez tablas agregadas que consume el dashboard Spark.
 
-Requiere Spark previamente instalado y HDFS con archivos de la Issue #42.
-No altera datos raw/processed. Sobrescribe únicamente los 3 directorios
-/smartcityce/analytics/spark/{conteo_sensores,mediciones_diarias,temperatura_diaria}.
+Fuente: Parquet de energia-clima ya integrado por el ETL oficial.
+Destino: exclusivamente /smartcityce/analytics/spark/{nombre} (CSV acotados).
+No cambia tablas SQL/Mongo ni los datasets raw, processed, curated o los
+resultados Parquet de Spark/jobs/consultas_analiticas.py.
 """
+
+import argparse
 import os
 
-from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
-from pyspark.sql.types import (StructType, StructField, StringType)
+from pyspark.sql import SparkSession, functions as F
 
-ROOT = os.getenv('SMARTCITYCE_HDFS_ROOT', '/smartcityce').rstrip('/')
-# Ruta absoluta del NameNode; configurable si se cambia de equipo/cluster.
-FS = os.getenv('SMARTCITYCE_HDFS_URI', 'hdfs://localhost:9000').rstrip('/')
+HDFS_ROOT = os.getenv('SMARTCITYCE_HDFS_ROOT', '/smartcityce').rstrip('/')
+HDFS_URI = os.getenv('SMARTCITYCE_HDFS_URI', 'hdfs://localhost:9000').rstrip('/')
+INPUT_DEFAULT = f'{HDFS_URI}{HDFS_ROOT}/curated/energia_clima'
+OUTPUT_DEFAULT = f'{HDFS_URI}{HDFS_ROOT}/analytics/spark'
+TIMEZONE = 'America/Costa_Rica'
+
+OUTPUT_NAMES = (
+    'resumen', 'conteo_sensores', 'mediciones_diarias', 'temperatura_diaria',
+    'tendencia_mensual', 'actividad_sitio', 'categorias',
+    'comparacion_anual', 'correlacion_edificio', 'anomalias_edificio',
+)
+REQUIRED_COLUMNS = {
+    'timestamp', 'building_id', 'value', 'temperature_c',
+    'site_id', 'primaryspaceusage',
+}
 
 
-def hdfs(relative):
-    return f'{FS}{ROOT}/{relative}'
+def build_outputs(data):
+    """Devuelve DataFrames pequeños; todas las métricas provienen de datos reales."""
+    fecha = F.to_date('timestamp')
+    mes = F.date_format('timestamp', 'yyyy-MM')
+    anio = F.year('timestamp')
+
+    # El mismo registro de clima aparece en varios edificios: usar cada hora
+    # meteorológica una sola vez al calcular su temperatura media diaria.
+    clima_unico = data.select('timestamp', 'temperature_c').dropDuplicates(['timestamp'])
+
+    estadisticas = data.groupBy('building_id').agg(
+        F.avg('value').alias('_media'),
+        F.stddev_pop('value').alias('_desviacion'),
+    )
+    comparacion = data.join(F.broadcast(estadisticas), on='building_id', how='inner')
+    es_atipico = F.when(
+        (F.col('_desviacion') > 0)
+        & (F.abs((F.col('value') - F.col('_media')) / F.col('_desviacion')) > 3),
+        F.lit(1),
+    ).otherwise(F.lit(0))
+
+    return {
+        'resumen': data.agg(
+            F.count('*').alias('mediciones'),
+            F.countDistinct('building_id').alias('edificios'),
+            F.countDistinct('site_id').alias('sitios'),
+            F.min('timestamp').alias('primera_fecha'),
+            F.max('timestamp').alias('ultima_fecha'),
+        ),
+        'conteo_sensores': data.groupBy('building_id').agg(
+            F.count('*').alias('mediciones')
+        ).withColumnRenamed('building_id', 'sensor'),
+        'mediciones_diarias': data.groupBy(fecha.alias('dia')).agg(
+            F.count('*').alias('mediciones')
+        ),
+        'temperatura_diaria': clima_unico.groupBy(fecha.alias('dia')).agg(
+            F.avg('temperature_c').alias('temperatura_media_c'),
+            F.count('*').alias('observaciones_meteorologicas'),
+        ),
+        'tendencia_mensual': data.groupBy(mes.alias('mes')).agg(
+            F.avg('value').alias('valor_medio'),
+            F.count('*').alias('mediciones'),
+        ),
+        'actividad_sitio': data.groupBy(
+            F.coalesce(F.col('site_id'), F.lit('(sin sitio)')).alias('site_id')
+        ).agg(F.count('*').alias('mediciones')),
+        'categorias': data.groupBy(
+            F.coalesce(F.col('primaryspaceusage'), F.lit('(sin categoria)'))
+            .alias('primaryspaceusage')
+        ).agg(F.count('*').alias('mediciones')),
+        'comparacion_anual': data.groupBy(anio.alias('anio')).agg(
+            F.count('*').alias('mediciones')
+        ),
+        'correlacion_edificio': data.groupBy('building_id').agg(
+            F.count('*').alias('mediciones'),
+            F.corr('value', 'temperature_c').alias('correlacion'),
+        ),
+        'anomalias_edificio': comparacion.groupBy('building_id').agg(
+            F.sum(es_atipico).cast('long').alias('anomalias')
+        ),
+    }
 
 
-def export_csv(frame, folder):
-    target = hdfs(f'analytics/spark/{folder}')
-    frame.coalesce(1).write.mode('overwrite').option('header', True).csv(target)
-    print(f'Resultado guardado en HDFS: {target}')
+def hdfs_exists(spark, uri):
+    path = spark._jvm.org.apache.hadoop.fs.Path(uri)
+    filesystem = path.getFileSystem(spark._jsc.hadoopConfiguration())
+    return filesystem.exists(path)
 
 
-def main():
-    spark = SparkSession.builder.appName('SmartCityCE-Analisis-HDFS').getOrCreate()
-    spark.sparkContext.setLogLevel('WARN')
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Generar resúmenes Spark para SmartCityCE')
+    parser.add_argument('--input', default=INPUT_DEFAULT, help='Parquet integrado en HDFS')
+    parser.add_argument('--output-root', default=OUTPUT_DEFAULT,
+                        help='Directorio para tablas CSV agregadas en HDFS')
+    parser.add_argument('--overwrite', action='store_true',
+                        help='Reemplazar exclusivamente las diez tablas del dashboard')
+    args = parser.parse_args(argv)
+
+    spark = (SparkSession.builder.appName('SmartCityCE-Spark-Dashboard')
+             .master('local[2]')
+             .config('spark.sql.session.timeZone', TIMEZONE)
+             .config('spark.sql.shuffle.partitions', '8')
+             .getOrCreate())
+    spark.sparkContext.setLogLevel('ERROR')
+    data = None
     try:
-        electrical_schema = StructType([
-            StructField('timestamp', StringType(), True),
-            StructField('building_id', StringType(), True),
-            StructField('value', StringType(), True),
-        ])
-        electricity = (spark.read.option('header', True).schema(electrical_schema)
-                       .csv(hdfs('processed/electricity.csv'))
-                       .select(F.col('building_id').alias('sensor'),
-                               F.to_timestamp('timestamp').alias('fecha'),
-                               F.col('value').cast('double').alias('valor'))
-                       .filter('sensor IS NOT NULL AND fecha IS NOT NULL AND valor IS NOT NULL'))
-        electricity.createOrReplaceTempView('electricidad')
+        if not hdfs_exists(spark, args.input):
+            raise FileNotFoundError(f'No existe el dataset integrado: {args.input}')
+        source = spark.read.parquet(args.input)
+        missing = REQUIRED_COLUMNS - set(source.columns)
+        if missing:
+            raise ValueError(f'Faltan columnas del Parquet integrado: {sorted(missing)}')
+        data = source.select(*sorted(REQUIRED_COLUMNS)).cache()
+        count = data.count()
+        if not count:
+            raise ValueError('El dataset integrado está vacío')
+        print(f'Lecturas integradas: {count:,}')
 
-        by_sensor = spark.sql('''
-            SELECT sensor, COUNT(*) AS mediciones
-            FROM electricidad GROUP BY sensor
-            ORDER BY mediciones DESC, sensor
-        ''')
-        export_csv(by_sensor, 'conteo_sensores')
+        outputs = build_outputs(data)
+        targets = {name: f"{args.output_root.rstrip('/')}/{name}" for name in OUTPUT_NAMES}
+        existing = [path for path in targets.values() if hdfs_exists(spark, path)]
+        if existing and not args.overwrite:
+            raise FileExistsError('Ya existen tablas de dashboard; para regenerarlas usa '
+                                  '--overwrite. Rutas:\n' + '\n'.join(existing))
 
-        by_day = spark.sql('''
-            SELECT CAST(fecha AS DATE) AS dia, COUNT(*) AS mediciones
-            FROM electricidad GROUP BY CAST(fecha AS DATE) ORDER BY dia
-        ''')
-        export_csv(by_day, 'mediciones_diarias')
-
-        weather_schema = StructType([
-            StructField('timestamp', StringType(), True),
-            *[StructField(name, StringType(), True) for name in (
-                'temperature_c', 'humidity_pct', 'precipitation_mm',
-                'cloud_cover_high_pct', 'cloud_cover_mid_pct',
-                'cloud_cover_low_pct', 'cloud_cover_pct', 'wind_speed_kmh')]
-        ])
-        weather = (spark.read.option('header', True).schema(weather_schema)
-                   .csv(hdfs('processed/weather.csv'))
-                   .select(F.to_date(F.to_timestamp('timestamp')).alias('dia'),
-                           F.col('temperature_c').cast('double').alias('temperatura'))
-                   .filter('dia IS NOT NULL AND temperatura IS NOT NULL'))
-        weather.createOrReplaceTempView('clima')
-        daily_weather = spark.sql('''
-            SELECT dia, AVG(temperatura) AS temperatura_media_c
-            FROM clima GROUP BY dia ORDER BY dia
-        ''')
-        export_csv(daily_weather, 'temperatura_diaria')
-        print('Listo: 3 análisis reales generados mediante Spark SQL.')
+        mode = 'overwrite' if args.overwrite else 'errorifexists'
+        for name in OUTPUT_NAMES:
+            # Resultados resumidos y pequeños. Nunca se exportan las lecturas
+            # individuales ni los ~92 mil intervalos P95 completos.
+            frame = outputs[name]
+            count_rows = frame.count()
+            frame.coalesce(1).write.mode(mode).option('header', True).csv(targets[name])
+            print(f'{name}: {count_rows:,} filas -> {targets[name]}')
+        print('OK: diez tablas analíticas listas para la pestaña Spark.')
     finally:
+        if data is not None:
+            data.unpersist()
         spark.stop()
 
 
